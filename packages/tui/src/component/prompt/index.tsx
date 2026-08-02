@@ -285,6 +285,7 @@ export function Prompt(props: PromptProps) {
     mode: "normal" | "shell"
     extmarkToPartIndex: Map<number, number>
     interrupt: number
+    clear: number
     placeholder: number
   }>({
     placeholder: randomIndex(list().length),
@@ -295,7 +296,20 @@ export function Prompt(props: PromptProps) {
     mode: "normal",
     extmarkToPartIndex: new Map(),
     interrupt: 0,
+    clear: 0,
   })
+
+  // Typing after the first escape means the user is still composing, so drop the
+  // armed state rather than letting a later escape clear text they just wrote.
+  createEffect(
+    on(
+      () => store.prompt.input,
+      () => {
+        if (store.clear > 0) setStore("clear", 0)
+      },
+      { defer: true },
+    ),
+  )
 
   createEffect(
     on(
@@ -844,6 +858,39 @@ export function Prompt(props: PromptProps) {
       target: inputTarget,
       enabled: inputTarget() !== undefined && store.mode === "shell",
       bindings: [{ key: "escape", desc: "Exit shell mode", group: "Prompt", cmd: () => setStore("mode", "normal") }],
+    }
+  })
+
+  // Escape twice clears a composed prompt. Only while idle: a running session already
+  // binds escape to `session.interrupt`, and autocomplete/shell mode claim it first via
+  // their own bindings, so this fills the gap where escape previously did nothing --
+  // notably after a rewind, which repopulates the input with the reverted message.
+  useBindings(() => {
+    return {
+      target: inputTarget,
+      enabled:
+        inputTarget() !== undefined &&
+        !props.disabled &&
+        store.mode === "normal" &&
+        !auto()?.visible &&
+        status().type === "idle" &&
+        store.prompt.input !== "",
+      bindings: [
+        {
+          key: "escape",
+          desc: "Clear prompt",
+          group: "Prompt",
+          cmd: () => {
+            if (store.clear > 0) {
+              clearPrompt()
+              setStore("clear", 0)
+              return
+            }
+            setStore("clear", store.clear + 1)
+            setTimeout(() => setStore("clear", 0), 5000)
+          },
+        },
+      ],
     }
   })
 
@@ -1637,6 +1684,13 @@ export function Prompt(props: PromptProps) {
             <Match when={move.pendingNew()}>
               <box paddingLeft={3}>
                 <text fg={theme.accent}>(new working copy)</text>
+              </box>
+            </Match>
+            <Match when={store.clear > 0}>
+              <box marginLeft={1}>
+                <text fg={theme.primary}>
+                  esc <span style={{ fg: theme.primary }}>again to clear</span>
+                </text>
               </box>
             </Match>
             <Match when={true}>
